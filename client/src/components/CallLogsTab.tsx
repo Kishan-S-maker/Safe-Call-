@@ -303,10 +303,10 @@ export const CallLogsTab: React.FC<CallLogsTabProps> = ({
                 </th>
                 <th style={{ width: '13%' }}>Time / Event ID</th>
                 <th style={{ width: '15%' }}>Caller Details</th>
-                <th style={{ width: '11%' }}>Classification</th>
+                <th style={{ width: '13%' }}>Classification</th>
                 <th style={{ width: '16%' }}>Protected Receiver</th>
                 <th style={{ width: '13%' }}>Call Status & Time</th>
-                <th style={{ width: '22%' }}>Parent Alert & Decision</th>
+                <th style={{ width: '20%' }}>Parent Alert & Decision</th>
                 <th style={{ width: '8%', textAlign: 'center' }}>Actions</th>
               </tr>
             </thead>
@@ -377,9 +377,15 @@ export const CallLogsTab: React.FC<CallLogsTabProps> = ({
                         className={`chip ${
                           log.caller_classification?.includes('SPAM') ? 'chip-spam' : 'chip-legit'
                         }`}
-                        style={{ fontSize: '10.5px', padding: '3px 8px' }}
+                        style={{
+                          fontSize: '10.5px',
+                          padding: '3px 8px',
+                          whiteSpace: 'nowrap',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                        }}
                       >
-                        {log.caller_classification?.includes('SPAM') ? '🚨 PROBABLE SPAM' : '✅ SAFE'}
+                        {log.caller_classification?.includes('SPAM') ? 'PROBABLE SPAM' : 'SAFE'}
                       </span>
                     </td>
 
@@ -425,7 +431,7 @@ export const CallLogsTab: React.FC<CallLogsTabProps> = ({
                         {log.call_status || 'Disconnected'}
                       </div>
                       <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--text-muted)', marginTop: '1px' }}>
-                        ⏱️ {formatDuration(log.duration)}
+                        {formatDuration(log.duration)}
                       </div>
                     </td>
 

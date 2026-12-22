@@ -431,7 +431,7 @@ export const SpamCallerTab: React.FC<SpamCallerTabProps> = ({
                       .filter((s) => s.subscriber_type === 'CHILD')
                       .map((sub) => (
                         <option key={sub.subscriber_id} value={sub.subscriber_id} style={{ color: '#ffffff' }}>
-                          👶 {sub.name} ({sub.phone_number}) — Child
+                          {sub.name} ({sub.phone_number}) — Child
                         </option>
                       ))}
                   </optgroup>
@@ -441,7 +441,7 @@ export const SpamCallerTab: React.FC<SpamCallerTabProps> = ({
                         .filter((s) => s.subscriber_type === 'PARENT')
                         .map((sub) => (
                           <option key={sub.subscriber_id} value={sub.subscriber_id} style={{ color: '#ffffff' }}>
-                            🛡️ {sub.name} ({sub.phone_number}) — Guardian
+                            {sub.name} ({sub.phone_number}) — Guardian
                           </option>
                         ))}
                     </optgroup>

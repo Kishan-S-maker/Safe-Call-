@@ -72,15 +72,15 @@ export const SubscribersTab: React.FC<SubscribersTabProps> = ({
   ]);
   const [isSaving, setIsSaving] = useState<boolean>(false);
 
-  // --- VIEW & EDIT PARENTS/GUARDIANS MODAL STATE ---
+  // --- VIEW PARENTS/GUARDIANS MODAL STATE ---
   const [selectedChildForGuardians, setSelectedChildForGuardians] = useState<Subscriber | null>(null);
-  const [isEditGuardiansMode, setIsEditGuardiansMode] = useState<boolean>(false);
-  const [editingGuardiansList, setEditingGuardiansList] = useState<GuardianFormItem[]>([]);
-  const [isSavingGuardians, setIsSavingGuardians] = useState<boolean>(false);
+  const [viewingGuardiansList, setViewingGuardiansList] = useState<GuardianFormItem[]>([]);
 
-  // --- EDIT CHILD MODAL STATE ---
+  // --- EDIT CHILD & GUARDIANS MODAL STATE ---
   const [isEditingChild, setIsEditingChild] = useState<boolean>(false);
   const [editingChildData, setEditingChildData] = useState<Subscriber | null>(null);
+  const [editingGuardiansList, setEditingGuardiansList] = useState<GuardianFormItem[]>([]);
+  const [isSavingEdit, setIsSavingEdit] = useState<boolean>(false);
 
   // Child-Centric data: filter children only
   const childSubscribers = subscribers.filter((s) => s.subscriber_type === 'CHILD');
@@ -222,7 +222,7 @@ export const SubscribersTab: React.FC<SubscribersTabProps> = ({
     }
   };
 
-  // --- VIEW / EDIT GUARDIANS POPUP HANDLERS ---
+  // --- VIEW GUARDIANS POPUP HANDLER (READ-ONLY) ---
   const handleOpenViewGuardians = (child: Subscriber) => {
     setSelectedChildForGuardians(child);
     const parents = getParentsForChild(child.subscriber_id);
@@ -233,10 +233,10 @@ export const SubscribersTab: React.FC<SubscribersTabProps> = ({
       email: p.email || '',
       relationship: p.relationship || 'Parent',
     }));
-    setEditingGuardiansList(initialList);
-    setIsEditGuardiansMode(false);
+    setViewingGuardiansList(initialList);
   };
 
+  // --- EDIT CHILD + GUARDIANS MODAL HANDLERS ---
   const handleAddGuardianToEdit = () => {
     setEditingGuardiansList((prev) => [
       ...prev,
@@ -259,8 +259,31 @@ export const SubscribersTab: React.FC<SubscribersTabProps> = ({
     );
   };
 
-  const handleSaveGuardiansChanges = async () => {
-    if (!selectedChildForGuardians) return;
+  const handleOpenEditChild = (child: Subscriber) => {
+    const parents = getParentsForChild(child.subscriber_id);
+    const initialList: GuardianFormItem[] = parents.map((p) => ({
+      subscriber_id: p.parentId,
+      name: p.parentName,
+      phone_number: p.parentPhone,
+      email: p.email || '',
+      relationship: p.relationship || 'Parent',
+    }));
+    setEditingChildData({
+      ...child,
+      subscription_status: child.subscription_status || (child.is_active ? 'Active' : 'Inactive'),
+    });
+    setEditingGuardiansList(initialList);
+    setIsEditingChild(true);
+  };
+
+  const handleSaveChildChanges = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingChildData) return;
+
+    if (!editingChildData.name.trim() || !editingChildData.phone_number.trim()) {
+      showToast('error', 'Child full name and phone number are required.');
+      return;
+    }
 
     for (let i = 0; i < editingGuardiansList.length; i++) {
       const g = editingGuardiansList[i];
@@ -274,43 +297,24 @@ export const SubscribersTab: React.FC<SubscribersTabProps> = ({
       }
     }
 
-    setIsSavingGuardians(true);
+    setIsSavingEdit(true);
     try {
-      await api.updateChildGuardians(selectedChildForGuardians.subscriber_id, editingGuardiansList);
-      showToast('success', `Updated guardians for ${selectedChildForGuardians.name} in Excel workbook.`);
-      setIsEditGuardiansMode(false);
-      setSelectedChildForGuardians(null);
-      onRefresh();
-    } catch (err: any) {
-      showToast('error', err.message || 'Failed to update guardians');
-    } finally {
-      setIsSavingGuardians(false);
-    }
-  };
-
-  // --- EDIT CHILD MODAL HANDLERS ---
-  const handleOpenEditChild = (child: Subscriber) => {
-    setEditingChildData({ ...child });
-    setIsEditingChild(true);
-  };
-
-  const handleSaveChildChanges = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingChildData) return;
-
-    try {
+      const status = editingChildData.subscription_status || (editingChildData.is_active ? 'Active' : 'Inactive');
       await api.updateSubscriber(editingChildData.subscriber_id, {
-        name: editingChildData.name,
-        phone_number: editingChildData.phone_number,
-        email: editingChildData.email,
-        subscription_status: editingChildData.subscription_status,
-        is_active: editingChildData.subscription_status === 'Active',
+        name: editingChildData.name.trim(),
+        phone_number: editingChildData.phone_number.trim(),
+        email: editingChildData.email?.trim() || '',
+        subscription_status: status,
+        is_active: status === 'Active',
       });
-      showToast('success', `Updated subscriber ${editingChildData.name} in Excel.`);
+      await api.updateChildGuardians(editingChildData.subscriber_id, editingGuardiansList);
+      showToast('success', `Updated ${editingChildData.name} and linked guardian details in Excel.`);
       setIsEditingChild(false);
       onRefresh();
     } catch (err: any) {
-      showToast('error', err.message || 'Failed to update child subscriber');
+      showToast('error', err.message || 'Failed to update subscriber and guardians');
+    } finally {
+      setIsSavingEdit(false);
     }
   };
 
@@ -542,27 +546,10 @@ export const SubscribersTab: React.FC<SubscribersTabProps> = ({
                         {child.subscriber_id}
                       </td>
 
-                      {/* Child Name (NO "Protected minor line" quote) */}
+                      {/* Child Name (NO avatar icon) */}
                       <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <div
-                            style={{
-                              width: '28px',
-                              height: '28px',
-                              borderRadius: '50%',
-                              background: '#e0f2fe',
-                              color: '#0284c7',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              flexShrink: 0,
-                            }}
-                          >
-                            <Baby size={15} />
-                          </div>
-                          <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--primary-950)' }}>
-                            {child.name}
-                          </div>
+                        <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--primary-950)' }}>
+                          {child.name}
                         </div>
                       </td>
 
@@ -591,43 +578,25 @@ export const SubscribersTab: React.FC<SubscribersTabProps> = ({
                         </span>
                       </td>
 
-                      {/* Parent / Guardian Column (Clean button, no cluttered raw details) */}
+                      {/* Parent / Guardian Column (Wording only, no box or icon) */}
                       <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <button
-                            onClick={() => handleOpenViewGuardians(child)}
-                            className="btn btn-secondary"
-                            style={{
-                              padding: '5px 10px',
-                              fontSize: '11.5px',
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '5px',
-                              fontWeight: 600,
-                              borderRadius: '6px',
-                              background: linkedParents.length > 0 ? '#eff6ff' : '#fff1f2',
-                              borderColor: linkedParents.length > 0 ? '#bfdbfe' : '#fecdd3',
-                              color: linkedParents.length > 0 ? '#1d4ed8' : '#e11d48',
-                            }}
-                            title="View or edit parent and guardian details"
-                          >
-                            <Shield size={13} />
-                            <span>View Parents/Guardians</span>
-                            <span
-                              style={{
-                                background: linkedParents.length > 0 ? '#2563eb' : '#e11d48',
-                                color: '#ffffff',
-                                borderRadius: '10px',
-                                padding: '1px 6px',
-                                fontSize: '10px',
-                                fontWeight: 800,
-                                marginLeft: '2px',
-                              }}
-                            >
-                              {linkedParents.length}
-                            </span>
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenViewGuardians(child)}
+                          style={{
+                            background: 'none',
+                            border: 'none',
+                            padding: 0,
+                            fontSize: '12.5px',
+                            fontWeight: 600,
+                            color: linkedParents.length > 0 ? '#1d4ed8' : '#e11d48',
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                          }}
+                          title="View parent and guardian details"
+                        >
+                          View Parents/Guardians ({linkedParents.length})
+                        </button>
                       </td>
 
                       {/* Actions */}
@@ -637,7 +606,7 @@ export const SubscribersTab: React.FC<SubscribersTabProps> = ({
                             onClick={() => handleOpenEditChild(child)}
                             className="btn btn-secondary"
                             style={{ padding: '4px 8px', fontSize: '11px' }}
-                            title="Edit child subscriber"
+                            title="Edit child and parent/guardian details"
                           >
                             <Edit2 size={12} />
                           </button>
@@ -664,7 +633,7 @@ export const SubscribersTab: React.FC<SubscribersTabProps> = ({
       {/* MODAL 1: ADD SUBSCRIPTION (CHILD + DYNAMIC GUARDIANS)                     */}
       {/* ========================================================================= */}
       {isAddSubscriptionOpen && (
-        <div className="modal-overlay" onClick={() => setIsAddSubscriptionOpen(false)}>
+        <div className="modal-overlay">
           <div
             className="modal-card"
             style={{ maxWidth: '640px', maxHeight: '90vh', overflowY: 'auto' }}
@@ -708,8 +677,7 @@ export const SubscribersTab: React.FC<SubscribersTabProps> = ({
                   padding: '16px',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '12px' }}>
-                  <Baby size={16} color="#0284c7" />
+                <div style={{ marginBottom: '12px' }}>
                   <span style={{ fontSize: '13px', fontWeight: 800, color: 'var(--primary-950)' }}>
                     Child Details
                   </span>
@@ -775,8 +743,7 @@ export const SubscribersTab: React.FC<SubscribersTabProps> = ({
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <Shield size={16} color="#15803d" />
+                  <div>
                     <span style={{ fontSize: '13px', fontWeight: 800, color: '#166534' }}>
                       Parents & Guardians ({guardiansList.length})
                     </span>
@@ -893,7 +860,7 @@ export const SubscribersTab: React.FC<SubscribersTabProps> = ({
                   className="btn btn-secondary"
                   onClick={() => setIsAddSubscriptionOpen(false)}
                 >
-                  Cancel
+                  Close
                 </button>
                 <button type="submit" className="btn btn-primary" disabled={isSaving}>
                   {isSaving ? 'Saving...' : 'Save Subscription'}
@@ -905,10 +872,10 @@ export const SubscribersTab: React.FC<SubscribersTabProps> = ({
       )}
 
       {/* ========================================================================= */}
-      {/* MODAL 2: VIEW & EDIT PARENTS/GUARDIANS POP-UP                             */}
+      {/* MODAL 2: VIEW PARENTS/GUARDIANS POP-UP (READ-ONLY)                        */}
       {/* ========================================================================= */}
       {selectedChildForGuardians && (
-        <div className="modal-overlay" onClick={() => setSelectedChildForGuardians(null)}>
+        <div className="modal-overlay">
           <div
             className="modal-card"
             style={{ maxWidth: '620px', maxHeight: '90vh', overflowY: 'auto' }}
@@ -940,230 +907,100 @@ export const SubscribersTab: React.FC<SubscribersTabProps> = ({
                 </div>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                {!isEditGuardiansMode ? (
-                  <button
-                    type="button"
-                    onClick={() => setIsEditGuardiansMode(true)}
-                    className="btn btn-secondary"
-                    style={{ fontSize: '12px', padding: '5px 10px', display: 'flex', alignItems: 'center', gap: '4px' }}
-                  >
-                    <Edit2 size={13} /> Edit Details
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleAddGuardianToEdit}
-                    className="btn btn-secondary"
-                    style={{ fontSize: '12px', padding: '5px 10px', display: 'flex', alignItems: 'center', gap: '4px' }}
-                  >
-                    <Plus size={13} /> Add Guardian
-                  </button>
-                )}
-
-                <button className="close-btn" onClick={() => setSelectedChildForGuardians(null)}>
-                  <X size={20} />
-                </button>
-              </div>
+              <button className="close-btn" onClick={() => setSelectedChildForGuardians(null)} title="Close">
+                <X size={20} />
+              </button>
             </div>
 
             {/* GUARDIANS CONTENT */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', marginTop: '12px' }}>
-              {!isEditGuardiansMode ? (
-                // VIEW MODE
-                editingGuardiansList.length === 0 ? (
+              {viewingGuardiansList.length === 0 ? (
+                <div
+                  style={{
+                    padding: '24px',
+                    textAlign: 'center',
+                    background: '#fff1f2',
+                    border: '1px solid #fecdd3',
+                    borderRadius: '10px',
+                    color: '#be123c',
+                  }}
+                >
+                  <AlertCircle size={24} style={{ marginBottom: '6px' }} />
+                  <div style={{ fontWeight: 700 }}>No guardians linked to this child line yet.</div>
+                  <div style={{ fontSize: '12px', marginTop: '4px' }}>
+                    Use the Edit button on this subscriber row to add an authorized parent or guardian.
+                  </div>
+                </div>
+              ) : (
+                viewingGuardiansList.map((g, idx) => (
                   <div
+                    key={idx}
                     style={{
-                      padding: '24px',
-                      textAlign: 'center',
-                      background: '#fff1f2',
-                      border: '1px solid #fecdd3',
+                      background: '#f8fafc',
+                      border: '1px solid var(--surface-border)',
                       borderRadius: '10px',
-                      color: '#be123c',
+                      padding: '14px 16px',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: '12px',
                     }}
                   >
-                    <AlertCircle size={24} style={{ marginBottom: '6px' }} />
-                    <div style={{ fontWeight: 700 }}>No guardians linked to this child line yet.</div>
-                    <div style={{ fontSize: '12px', marginTop: '4px' }}>
-                      Click "Edit Details" above to add an authorized parent or guardian.
-                    </div>
-                  </div>
-                ) : (
-                  editingGuardiansList.map((g, idx) => (
-                    <div
-                      key={idx}
-                      style={{
-                        background: '#f8fafc',
-                        border: '1px solid var(--surface-border)',
-                        borderRadius: '10px',
-                        padding: '14px 16px',
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        flexWrap: 'wrap',
-                        gap: '12px',
-                      }}
-                    >
-                      <div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <span style={{ fontWeight: 800, fontSize: '14px', color: 'var(--primary-950)' }}>
-                            {g.name}
-                          </span>
-                          <span
-                            className="chip"
-                            style={{
-                              background: '#eff6ff',
-                              color: '#1d4ed8',
-                              fontSize: '10.5px',
-                              fontWeight: 700,
-                              padding: '2px 8px',
-                            }}
-                          >
-                            {g.relationship || 'Guardian'}
-                          </span>
-                        </div>
-                        <div style={{ display: 'flex', gap: '14px', marginTop: '6px', fontSize: '12px', color: 'var(--text-muted)' }}>
-                          <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                            <Phone size={12} /> {g.phone_number}
-                          </span>
-                          <span style={{ display: 'flex', alignItems: 'center', gap: '4px', color: '#2563eb' }}>
-                            <Mail size={12} /> {g.email || 'No email configured'}
-                          </span>
-                        </div>
-                      </div>
-
-                      <span
-                        style={{
-                          fontSize: '11px',
-                          color: '#15803d',
-                          fontWeight: 700,
-                          background: '#f0fdf4',
-                          border: '1px solid #bbf7d0',
-                          padding: '3px 8px',
-                          borderRadius: '6px',
-                        }}
-                      >
-                        🔔 Alert Recipient
-                      </span>
-                    </div>
-                  ))
-                )
-              ) : (
-                // EDIT MODE
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                  {editingGuardiansList.map((g, idx) => (
-                    <div
-                      key={idx}
-                      style={{
-                        background: '#f8fafc',
-                        border: '1px solid #cbd5e1',
-                        borderRadius: '10px',
-                        padding: '14px',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: '10px',
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ fontSize: '11px', fontWeight: 800, color: '#334155', textTransform: 'uppercase' }}>
-                          Guardian #{idx + 1}
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <span style={{ fontWeight: 800, fontSize: '14px', color: 'var(--primary-950)' }}>
+                          {g.name}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveGuardianFromEdit(idx)}
+                        <span
+                          className="chip"
                           style={{
-                            background: 'none',
-                            border: 'none',
-                            color: '#ef4444',
-                            cursor: 'pointer',
-                            padding: '2px',
+                            background: '#eff6ff',
+                            color: '#1d4ed8',
+                            fontSize: '10.5px',
+                            fontWeight: 700,
+                            padding: '2px 8px',
                           }}
-                          title="Remove guardian"
                         >
-                          <Trash2 size={14} />
-                        </button>
+                          {g.relationship || 'Guardian'}
+                        </span>
                       </div>
-
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                        <div className="form-group">
-                          <label className="form-label" style={{ fontSize: '11px' }}>Full Name *</label>
-                          <input
-                            type="text"
-                            className="form-input"
-                            value={g.name}
-                            onChange={(e) => handleEditGuardianFieldChange(idx, 'name', e.target.value)}
-                            required
-                          />
-                        </div>
-
-                        <div className="form-group">
-                          <label className="form-label" style={{ fontSize: '11px' }}>Phone Number *</label>
-                          <input
-                            type="text"
-                            className="form-input"
-                            value={g.phone_number}
-                            onChange={(e) => handleEditGuardianFieldChange(idx, 'phone_number', e.target.value)}
-                            required
-                          />
-                        </div>
-
-                        <div className="form-group">
-                          <label className="form-label" style={{ fontSize: '11px' }}>Email Address *</label>
-                          <input
-                            type="email"
-                            className="form-input"
-                            value={g.email}
-                            onChange={(e) => handleEditGuardianFieldChange(idx, 'email', e.target.value)}
-                            required
-                          />
-                        </div>
-
-                        <div className="form-group">
-                          <label className="form-label" style={{ fontSize: '11px' }}>Relationship</label>
-                          <input
-                            type="text"
-                            className="form-input"
-                            placeholder="e.g. Mother, Father, Legal Guardian"
-                            value={g.relationship}
-                            onChange={(e) => handleEditGuardianFieldChange(idx, 'relationship', e.target.value)}
-                          />
-                        </div>
+                      <div style={{ display: 'flex', gap: '14px', marginTop: '6px', fontSize: '12px', color: 'var(--text-muted)' }}>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                          <Phone size={12} /> {g.phone_number}
+                        </span>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: '4px', color: '#2563eb' }}>
+                          <Mail size={12} /> {g.email || 'No email configured'}
+                        </span>
                       </div>
                     </div>
-                  ))}
-                </div>
+
+                    <span
+                      style={{
+                        fontSize: '11px',
+                        color: '#15803d',
+                        fontWeight: 700,
+                        background: '#f0fdf4',
+                        border: '1px solid #bbf7d0',
+                        padding: '3px 8px',
+                        borderRadius: '6px',
+                      }}
+                    >
+                      Alert Recipient
+                    </span>
+                  </div>
+                ))
               )}
 
               {/* FOOTER BUTTONS */}
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '10px' }}>
-                {isEditGuardiansMode ? (
-                  <>
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      onClick={() => setIsEditGuardiansMode(false)}
-                      disabled={isSavingGuardians}
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      onClick={handleSaveGuardiansChanges}
-                      disabled={isSavingGuardians}
-                    >
-                      {isSavingGuardians ? 'Saving Changes...' : 'Save Guardian Changes'}
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={() => setSelectedChildForGuardians(null)}
-                  >
-                    Close
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setSelectedChildForGuardians(null)}
+                >
+                  Close
+                </button>
               </div>
             </div>
           </div>
@@ -1171,90 +1008,235 @@ export const SubscribersTab: React.FC<SubscribersTabProps> = ({
       )}
 
       {/* ========================================================================= */}
-      {/* MODAL 3: EDIT CHILD SUBSCRIBER INFO                                       */}
+      {/* MODAL 3: EDIT CHILD & PARENTS/GUARDIANS DETAILS                           */}
       {/* ========================================================================= */}
       {isEditingChild && editingChildData && (
-        <div className="modal-overlay" onClick={() => setIsEditingChild(false)}>
-          <div className="modal-card" style={{ maxWidth: '480px' }} onClick={(e) => e.stopPropagation()}>
+        <div className="modal-overlay">
+          <div
+            className="modal-card"
+            style={{ maxWidth: '640px', maxHeight: '90vh', overflowY: 'auto' }}
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="modal-header">
-              <h3 className="modal-title">Edit Child Subscriber</h3>
-              <button className="close-btn" onClick={() => setIsEditingChild(false)}>
+              <div>
+                <h3 className="modal-title" style={{ margin: 0 }}>Edit Subscriber Details</h3>
+                <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                  Update child details and linked parents or guardians.
+                </div>
+              </div>
+              <button className="close-btn" onClick={() => setIsEditingChild(false)} title="Close">
                 <X size={20} />
               </button>
             </div>
 
-            <form onSubmit={handleSaveChildChanges} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-              <div className="form-group">
-                <label className="form-label">Subscriber ID (Read-only)</label>
-                <input
-                  type="text"
-                  className="form-input"
-                  value={editingChildData.subscriber_id}
-                  disabled
-                  style={{ background: '#f1f5f9' }}
-                />
+            <form onSubmit={handleSaveChildChanges} style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+              {/* CHILD DETAILS SECTION */}
+              <div
+                style={{
+                  background: '#f8fafc',
+                  border: '1px solid var(--surface-border)',
+                  borderRadius: '12px',
+                  padding: '16px',
+                }}
+              >
+                <div style={{ marginBottom: '12px' }}>
+                  <span style={{ fontSize: '13px', fontWeight: 800, color: 'var(--primary-950)' }}>
+                    Child Details
+                  </span>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                  <div className="form-group" style={{ gridColumn: '1 / -1' }}>
+                    <label className="form-label">Subscriber ID (Read-only)</label>
+                    <input
+                      type="text"
+                      className="form-input"
+                      value={editingChildData.subscriber_id}
+                      disabled
+                      style={{ background: '#f1f5f9' }}
+                    />
+                  </div>
+
+                  <div className="form-group">
+                    <label className="form-label">Child Full Name *</label>
+                    <input
+                      type="text"
+                      className="form-input"
+                      value={editingChildData.name}
+                      onChange={(e) => setEditingChildData({ ...editingChildData, name: e.target.value })}
+                      required
+                    />
+                  </div>
+
+                  <div className="form-group">
+                    <label className="form-label">Phone Number *</label>
+                    <input
+                      type="text"
+                      className="form-input"
+                      value={editingChildData.phone_number}
+                      onChange={(e) => setEditingChildData({ ...editingChildData, phone_number: e.target.value })}
+                      required
+                    />
+                  </div>
+
+                  <div className="form-group">
+                    <label className="form-label">Child Email ID</label>
+                    <input
+                      type="email"
+                      className="form-input"
+                      value={editingChildData.email || ''}
+                      onChange={(e) => setEditingChildData({ ...editingChildData, email: e.target.value })}
+                    />
+                  </div>
+
+                  <div className="form-group">
+                    <label className="form-label">Subscription Status</label>
+                    <select
+                      className="form-select"
+                      value={editingChildData.subscription_status || (editingChildData.is_active ? 'Active' : 'Inactive')}
+                      onChange={(e) =>
+                        setEditingChildData({
+                          ...editingChildData,
+                          subscription_status: e.target.value as any,
+                          is_active: e.target.value === 'Active',
+                        })
+                      }
+                    >
+                      <option value="Active">Active</option>
+                      <option value="Inactive">Inactive</option>
+                    </select>
+                  </div>
+                </div>
               </div>
 
-              <div className="form-group">
-                <label className="form-label">Full Name</label>
-                <input
-                  type="text"
-                  className="form-input"
-                  value={editingChildData.name}
-                  onChange={(e) => setEditingChildData({ ...editingChildData, name: e.target.value })}
-                  required
-                />
+              {/* PARENTS & GUARDIANS SECTION */}
+              <div
+                style={{
+                  background: '#f0fdf4',
+                  border: '1px solid #bbf7d0',
+                  borderRadius: '12px',
+                  padding: '16px',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                  <span style={{ fontSize: '13px', fontWeight: 800, color: '#166534' }}>
+                    Parents & Guardians ({editingGuardiansList.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleAddGuardianToEdit}
+                    className="btn btn-secondary"
+                    style={{ fontSize: '12px', padding: '5px 10px', display: 'flex', alignItems: 'center', gap: '4px' }}
+                  >
+                    <Plus size={13} /> Add Guardian or Parent
+                  </button>
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  {editingGuardiansList.length === 0 ? (
+                    <div style={{ fontSize: '12.5px', color: '#475569', textAlign: 'center', padding: '12px' }}>
+                      No guardians linked yet. Click "+ Add Guardian or Parent" to add one.
+                    </div>
+                  ) : (
+                    editingGuardiansList.map((g, idx) => (
+                      <div
+                        key={idx}
+                        style={{
+                          background: '#ffffff',
+                          border: '1px solid #86efac',
+                          borderRadius: '10px',
+                          padding: '14px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '10px',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span style={{ fontSize: '11px', fontWeight: 800, color: '#15803d', textTransform: 'uppercase' }}>
+                            Guardian / Parent #{idx + 1}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveGuardianFromEdit(idx)}
+                            style={{
+                              background: 'none',
+                              border: 'none',
+                              color: '#ef4444',
+                              cursor: 'pointer',
+                              padding: '2px',
+                            }}
+                            title="Remove guardian"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                          <div className="form-group">
+                            <label className="form-label" style={{ fontSize: '11px' }}>Full Name *</label>
+                            <input
+                              type="text"
+                              className="form-input"
+                              value={g.name}
+                              onChange={(e) => handleEditGuardianFieldChange(idx, 'name', e.target.value)}
+                              required
+                            />
+                          </div>
+
+                          <div className="form-group">
+                            <label className="form-label" style={{ fontSize: '11px' }}>Phone Number *</label>
+                            <input
+                              type="text"
+                              className="form-input"
+                              value={g.phone_number}
+                              onChange={(e) => handleEditGuardianFieldChange(idx, 'phone_number', e.target.value)}
+                              required
+                            />
+                          </div>
+
+                          <div className="form-group">
+                            <label className="form-label" style={{ fontSize: '11px' }}>Email Address (for Spam Alerts) *</label>
+                            <input
+                              type="email"
+                              className="form-input"
+                              value={g.email}
+                              onChange={(e) => handleEditGuardianFieldChange(idx, 'email', e.target.value)}
+                              required
+                            />
+                          </div>
+
+                          <div className="form-group">
+                            <label className="form-label" style={{ fontSize: '11px' }}>Relationship</label>
+                            <select
+                              className="form-select"
+                              value={g.relationship || 'Legal Guardian'}
+                              onChange={(e) => handleEditGuardianFieldChange(idx, 'relationship', e.target.value)}
+                            >
+                              <option value="Mother">Mother</option>
+                              <option value="Father">Father</option>
+                              <option value="Legal Guardian">Legal Guardian</option>
+                              <option value="Grandparent">Grandparent</option>
+                              <option value="Other Adult">Other Adult</option>
+                            </select>
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
               </div>
 
-              <div className="form-group">
-                <label className="form-label">Phone Number</label>
-                <input
-                  type="text"
-                  className="form-input"
-                  value={editingChildData.phone_number}
-                  onChange={(e) => setEditingChildData({ ...editingChildData, phone_number: e.target.value })}
-                  required
-                />
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">Email Address</label>
-                <input
-                  type="email"
-                  className="form-input"
-                  value={editingChildData.email || ''}
-                  onChange={(e) => setEditingChildData({ ...editingChildData, email: e.target.value })}
-                />
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">Subscription Status</label>
-                <select
-                  className="form-select"
-                  value={editingChildData.subscription_status || (editingChildData.is_active ? 'Active' : 'Inactive')}
-                  onChange={(e) =>
-                    setEditingChildData({
-                      ...editingChildData,
-                      subscription_status: e.target.value as any,
-                      is_active: e.target.value === 'Active',
-                    })
-                  }
-                >
-                  <option value="Active">Active</option>
-                  <option value="Inactive">Inactive</option>
-                </select>
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '10px' }}>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
                 <button
                   type="button"
                   className="btn btn-secondary"
                   onClick={() => setIsEditingChild(false)}
+                  disabled={isSavingEdit}
                 >
-                  Cancel
+                  Close
                 </button>
-                <button type="submit" className="btn btn-primary">
-                  Save Changes
+                <button type="submit" className="btn btn-primary" disabled={isSavingEdit}>
+                  {isSavingEdit ? 'Saving Changes...' : 'Save Changes'}
                 </button>
               </div>
             </form>
