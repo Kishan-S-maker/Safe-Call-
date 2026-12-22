@@ -30,7 +30,9 @@ export class EmailService {
           tls: {
             rejectUnauthorized: false,
           },
-          connectionTimeout: 4000, // 4s timeout for cloud environments
+          connectionTimeout: 2500, // Fail fast if SMTP host is unreachable/blocked
+          greetingTimeout: 2500,
+          socketTimeout: 4000,
         });
       } catch (err) {
         console.error('[EmailService] Failed to create SMTP transporter:', err);
@@ -150,6 +152,40 @@ export class EmailService {
     return { subject, html, text };
   }
 
+  private async fetchWithTimeout(
+    url: string,
+    options: RequestInit,
+    timeoutMs: number
+  ): Promise<Response> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...options, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+    let timer: NodeJS.Timeout | undefined;
+    // Prevent late rejections after a timeout race from crashing Node as unhandled
+    promise.catch(() => undefined);
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<T>((_resolve, reject) => {
+          timer = setTimeout(() => {
+            const timeoutErr: any = new Error(`${label} timeout after ${timeoutMs}ms`);
+            timeoutErr.code = 'ETIMEDOUT';
+            reject(timeoutErr);
+          }, timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   // Send real email alert to authorized parents
   async sendAlertEmail(
     recipients: string[],
@@ -217,14 +253,18 @@ export class EmailService {
           payload.reply_to = { email: replyToEnv.trim() };
         }
 
-        const sgRes = await fetch('https://api.sendgrid.com/v3/mail/send', {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${process.env.SENDGRID_API_KEY.trim()}`,
-            'Content-Type': 'application/json',
+        const sgRes = await this.fetchWithTimeout(
+          'https://api.sendgrid.com/v3/mail/send',
+          {
+            method: 'POST',
+            headers: {
+              'Authorization': `Bearer ${process.env.SENDGRID_API_KEY.trim()}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(payload),
           },
-          body: JSON.stringify(payload),
-        });
+          4000
+        );
 
         if (sgRes.status === 202 || sgRes.ok) {
           const messageId = sgRes.headers.get('x-message-id') || `SG-${Date.now().toString(36).toUpperCase()}`;
@@ -277,27 +317,9 @@ export class EmailService {
           : [sandboxTarget, ...validRecipients];
 
         // Attempt sending to target recipients
-        let resendRes = await fetch('https://api.resend.com/emails', {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${process.env.RESEND_API_KEY.trim()}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            from: fromAddress,
-            to: targetRecipients.length > 0 ? [targetRecipients[0]] : [sandboxTarget],
-            subject,
-            html,
-            text,
-          }),
-        });
-
-        let resendData: any = await resendRes.json();
-
-        // If rejected because of sandbox recipient limitation, retry sending directly to sandboxTarget
-        if (!resendRes.ok && resendData?.message?.includes('only send testing emails')) {
-          console.warn(`[EmailService] Resend Sandbox restricted. Retrying to verified email: ${sandboxTarget}...`);
-          resendRes = await fetch('https://api.resend.com/emails', {
+        let resendRes = await this.fetchWithTimeout(
+          'https://api.resend.com/emails',
+          {
             method: 'POST',
             headers: {
               'Authorization': `Bearer ${process.env.RESEND_API_KEY.trim()}`,
@@ -305,12 +327,38 @@ export class EmailService {
             },
             body: JSON.stringify({
               from: fromAddress,
-              to: [sandboxTarget],
-              subject: `[SafeFamily Alert] ${subject}`,
+              to: targetRecipients.length > 0 ? [targetRecipients[0]] : [sandboxTarget],
+              subject,
               html,
               text,
             }),
-          });
+          },
+          4000
+        );
+
+        let resendData: any = await resendRes.json();
+
+        // If rejected because of sandbox recipient limitation, retry sending directly to sandboxTarget
+        if (!resendRes.ok && resendData?.message?.includes('only send testing emails')) {
+          console.warn(`[EmailService] Resend Sandbox restricted. Retrying to verified email: ${sandboxTarget}...`);
+          resendRes = await this.fetchWithTimeout(
+            'https://api.resend.com/emails',
+            {
+              method: 'POST',
+              headers: {
+                'Authorization': `Bearer ${process.env.RESEND_API_KEY.trim()}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                from: fromAddress,
+                to: [sandboxTarget],
+                subject: `[SafeFamily Alert] ${subject}`,
+                html,
+                text,
+              }),
+            },
+            4000
+          );
           resendData = await resendRes.json();
         }
 
@@ -359,13 +407,17 @@ export class EmailService {
     }
 
     try {
-      const info = await this.transporter.sendMail({
-        from: config.smtp.from,
-        to: validRecipients.join(', '),
-        subject,
-        text,
-        html,
-      });
+      const info = await this.withTimeout(
+        this.transporter.sendMail({
+          from: config.smtp.from,
+          to: validRecipients.join(', '),
+          subject,
+          text,
+          html,
+        }),
+        4500,
+        'SMTP sendMail'
+      );
 
       return {
         success: true,

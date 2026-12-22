@@ -710,7 +710,7 @@ export class ExcelService {
   }
 
   // Helper to write workbook safely with retry if locked by Excel
-  private async saveWorkbook(workbook: ExcelJS.Workbook): Promise<void> {
+  private async saveWorkbook(workbook: ExcelJS.Workbook, syncInBackground = false): Promise<void> {
     const maxRetries = 3;
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
       try {
@@ -718,10 +718,14 @@ export class ExcelService {
 
         // Automatically sync updated workbook to cloud storage
         if (cloudStorage.isConfigured()) {
-          try {
-            await cloudStorage.uploadWorkbook(this.filePath);
-          } catch (cloudErr: any) {
-            console.warn('[ExcelService] Notice: Cloud storage sync failed:', cloudErr.message);
+          if (syncInBackground) {
+            cloudStorage.scheduleUpload(this.filePath);
+          } else {
+            try {
+              await cloudStorage.uploadWorkbook(this.filePath);
+            } catch (cloudErr: any) {
+              console.warn('[ExcelService] Notice: Cloud storage sync failed:', cloudErr.message);
+            }
           }
         }
 
@@ -740,37 +744,102 @@ export class ExcelService {
     }
   }
 
+  private parseSubscribers(workbook: ExcelJS.Workbook): Subscriber[] {
+    const sheet = workbook.getWorksheet('Subscribers');
+    if (!sheet) return [];
+
+    const subscribers: Subscriber[] = [];
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return; // skip header
+      const values = row.values as any[];
+      // ExcelJS row.values is 1-indexed (index 0 is undefined)
+      const sub: Subscriber = {
+        subscriber_id: parseCellText(values[1]),
+        name: parseCellText(values[2]),
+        subscriber_type: (parseCellText(values[3]).toUpperCase() === 'PARENT'
+          ? 'PARENT'
+          : 'CHILD'),
+        phone_number: parseCellText(values[4]),
+        email: parseCellText(values[5]),
+        email_alerts_enabled: values[6] === true || String(values[6]).toLowerCase() === 'true',
+        sms_alerts_enabled: values[7] === true || String(values[7]).toLowerCase() === 'true',
+        is_active: values[8] === true || String(values[8]).toLowerCase() === 'true',
+        subscription_status: (values[8] === true || String(values[8]).toLowerCase() === 'true') ? 'Active' : 'Inactive',
+        created_at: parseCellText(values[9]) || new Date().toISOString(),
+      };
+      if (sub.subscriber_id && sub.name) {
+        subscribers.push(sub);
+      }
+    });
+    return subscribers;
+  }
+
+  private parseMappings(workbook: ExcelJS.Workbook): ParentChildMapping[] {
+    const sheet = workbook.getWorksheet('ParentChildMapping');
+    if (!sheet) return [];
+
+    const mappings: ParentChildMapping[] = [];
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      const vals = row.values as any[];
+      const map: ParentChildMapping = {
+        mapping_id: String(vals[1] || '').trim(),
+        parent_id: String(vals[2] || '').trim(),
+        child_id: String(vals[3] || '').trim(),
+        relationship_type: String(vals[4] || 'Guardian').trim(),
+        can_receive_alerts: vals[5] === true || String(vals[5]).toLowerCase() === 'true',
+        created_at: String(vals[6] || new Date().toISOString()),
+      };
+      if (map.mapping_id && map.parent_id && map.child_id) {
+        mappings.push(map);
+      }
+    });
+    return mappings;
+  }
+
+  private parseEmailTemplate(workbook: ExcelJS.Workbook): EmailTemplate {
+    const sheet = workbook.getWorksheet('EmailTemplate');
+    if (!sheet || sheet.rowCount < 2) {
+      return DEFAULT_EMAIL_TEMPLATE;
+    }
+
+    const row = sheet.getRow(2);
+    const vals = row.values as any[];
+    return {
+      template_id: String(vals[1] || DEFAULT_EMAIL_TEMPLATE.template_id),
+      template_name: String(vals[2] || DEFAULT_EMAIL_TEMPLATE.template_name),
+      subject: String(vals[3] || DEFAULT_EMAIL_TEMPLATE.subject),
+      body_html: String(vals[4] || DEFAULT_EMAIL_TEMPLATE.body_html),
+      body_text: String(vals[5] || DEFAULT_EMAIL_TEMPLATE.body_text),
+      updated_at: String(vals[6] || new Date().toISOString()),
+      is_active: vals[7] === true || String(vals[7]).toLowerCase() === 'true',
+    };
+  }
+
+  /**
+   * Read subscribers, mappings, and email template in a single workbook lock/load
+   * to keep call disconnection fast.
+   */
+  async getDisconnectContext(): Promise<{
+    subscribers: Subscriber[];
+    mappings: ParentChildMapping[];
+    template: EmailTemplate;
+  }> {
+    return fileLock.acquire(async () => {
+      const workbook = await this.loadWorkbook();
+      return {
+        subscribers: this.parseSubscribers(workbook),
+        mappings: this.parseMappings(workbook),
+        template: this.parseEmailTemplate(workbook),
+      };
+    });
+  }
+
   // --- SUBSCRIBERS ---
   async getSubscribers(): Promise<Subscriber[]> {
     return fileLock.acquire(async () => {
       const workbook = await this.loadWorkbook();
-      const sheet = workbook.getWorksheet('Subscribers');
-      if (!sheet) return [];
-
-      const subscribers: Subscriber[] = [];
-      sheet.eachRow((row, rowNumber) => {
-        if (rowNumber === 1) return; // skip header
-        const values = row.values as any[];
-        // ExcelJS row.values is 1-indexed (index 0 is undefined)
-        const sub: Subscriber = {
-          subscriber_id: parseCellText(values[1]),
-          name: parseCellText(values[2]),
-          subscriber_type: (parseCellText(values[3]).toUpperCase() === 'PARENT'
-            ? 'PARENT'
-            : 'CHILD'),
-          phone_number: parseCellText(values[4]),
-          email: parseCellText(values[5]),
-          email_alerts_enabled: values[6] === true || String(values[6]).toLowerCase() === 'true',
-          sms_alerts_enabled: values[7] === true || String(values[7]).toLowerCase() === 'true',
-          is_active: values[8] === true || String(values[8]).toLowerCase() === 'true',
-          subscription_status: (values[8] === true || String(values[8]).toLowerCase() === 'true') ? 'Active' : 'Inactive',
-          created_at: parseCellText(values[9]) || new Date().toISOString(),
-        };
-        if (sub.subscriber_id && sub.name) {
-          subscribers.push(sub);
-        }
-      });
-      return subscribers;
+      return this.parseSubscribers(workbook);
     });
   }
 
@@ -1320,26 +1389,7 @@ export class ExcelService {
   async getParentChildMappings(): Promise<ParentChildMapping[]> {
     return fileLock.acquire(async () => {
       const workbook = await this.loadWorkbook();
-      const sheet = workbook.getWorksheet('ParentChildMapping');
-      if (!sheet) return [];
-
-      const mappings: ParentChildMapping[] = [];
-      sheet.eachRow((row, rowNumber) => {
-        if (rowNumber === 1) return;
-        const vals = row.values as any[];
-        const map: ParentChildMapping = {
-          mapping_id: String(vals[1] || '').trim(),
-          parent_id: String(vals[2] || '').trim(),
-          child_id: String(vals[3] || '').trim(),
-          relationship_type: String(vals[4] || 'Guardian').trim(),
-          can_receive_alerts: vals[5] === true || String(vals[5]).toLowerCase() === 'true',
-          created_at: String(vals[6] || new Date().toISOString()),
-        };
-        if (map.mapping_id && map.parent_id && map.child_id) {
-          mappings.push(map);
-        }
-      });
-      return mappings;
+      return this.parseMappings(workbook);
     });
   }
 
@@ -1614,7 +1664,7 @@ export class ExcelService {
     return logs.find((l) => l.event_id.toLowerCase() === eventId.toLowerCase());
   }
 
-  async addCallLog(log: CallLog): Promise<void> {
+  async addCallLog(log: CallLog, syncInBackground = false): Promise<void> {
     return fileLock.acquire(async () => {
       const workbook = await this.loadWorkbook();
       const sheet = workbook.getWorksheet('CallLogs');
@@ -1638,7 +1688,7 @@ export class ExcelService {
         log.call_status || 'Disconnected',
         log.duration !== undefined ? log.duration : 0,
       ]);
-      await this.saveWorkbook(workbook);
+      await this.saveWorkbook(workbook, syncInBackground);
     });
   }
 
@@ -1730,22 +1780,7 @@ export class ExcelService {
   async getEmailTemplate(): Promise<EmailTemplate> {
     return fileLock.acquire(async () => {
       const workbook = await this.loadWorkbook();
-      const sheet = workbook.getWorksheet('EmailTemplate');
-      if (!sheet || sheet.rowCount < 2) {
-        return DEFAULT_EMAIL_TEMPLATE;
-      }
-
-      const row = sheet.getRow(2);
-      const vals = row.values as any[];
-      return {
-        template_id: String(vals[1] || DEFAULT_EMAIL_TEMPLATE.template_id),
-        template_name: String(vals[2] || DEFAULT_EMAIL_TEMPLATE.template_name),
-        subject: String(vals[3] || DEFAULT_EMAIL_TEMPLATE.subject),
-        body_html: String(vals[4] || DEFAULT_EMAIL_TEMPLATE.body_html),
-        body_text: String(vals[5] || DEFAULT_EMAIL_TEMPLATE.body_text),
-        updated_at: String(vals[6] || new Date().toISOString()),
-        is_active: vals[7] === true || String(vals[7]).toLowerCase() === 'true',
-      };
+      return this.parseEmailTemplate(workbook);
     });
   }
 

@@ -565,6 +565,24 @@ export const ReceiverEndTab: React.FC<ReceiverEndTabProps> = ({
                   Carrier SMS simulation recorded. Provide Gmail SMTP credentials in .env to dispatch live guardian emails.
                 </p>
               </div>
+            ) : isDisconnected && activeCall?.isDisconnecting ? (
+              <div
+                style={{
+                  background: '#eff6ff',
+                  border: '1.5px solid #3b82f6',
+                  borderRadius: '12px',
+                  padding: '16px 20px',
+                  marginBottom: '18px',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#1d4ed8', fontWeight: 800, fontSize: '14.5px' }}>
+                  <Clock size={18} />
+                  <span>Call {callStatus.toLowerCase()}. Processing call log &amp; guardian alert...</span>
+                </div>
+                <p style={{ margin: '6px 0 0', fontSize: '13px', color: '#1e40af', lineHeight: 1.5 }}>
+                  The call has been terminated immediately. Updating records and dispatching any applicable notifications in the background.
+                </p>
+              </div>
             ) : isDisconnected && !isSpam ? (
               <div
                 style={{
@@ -646,7 +664,9 @@ export const ReceiverEndTab: React.FC<ReceiverEndTabProps> = ({
                 <div style={{ marginTop: '2px' }}>
                   <span
                     className={`chip ${
-                      activeCall?.emailStatus === 'ACCEPTED_BY_SMTP'
+                      activeCall?.isDisconnecting
+                        ? 'chip-email-notconfig'
+                        : activeCall?.emailStatus === 'ACCEPTED_BY_SMTP'
                         ? 'chip-email-accepted'
                         : activeCall?.emailStatus === 'SKIPPED'
                         ? 'chip-email-skipped'
@@ -656,7 +676,11 @@ export const ReceiverEndTab: React.FC<ReceiverEndTabProps> = ({
                     }`}
                     style={{ fontSize: '11px' }}
                   >
-                    {activeCall?.emailStatus ? `Email: ${activeCall.emailStatus}` : 'Email: Standing By'}
+                    {activeCall?.isDisconnecting
+                      ? 'Email: Processing...'
+                      : activeCall?.emailStatus
+                      ? `Email: ${activeCall.emailStatus}`
+                      : 'Email: Standing By'}
                   </span>
                 </div>
               </div>
@@ -668,7 +692,9 @@ export const ReceiverEndTab: React.FC<ReceiverEndTabProps> = ({
                 <div style={{ marginTop: '2px' }}>
                   <span
                     className={`chip ${
-                      activeCall?.smsStatus === 'DELIVERED'
+                      activeCall?.isDisconnecting
+                        ? 'chip-email-notconfig'
+                        : activeCall?.smsStatus === 'DELIVERED'
                         ? 'chip-email-accepted'
                         : activeCall?.smsStatus === 'SKIPPED'
                         ? 'chip-email-skipped'
@@ -676,7 +702,11 @@ export const ReceiverEndTab: React.FC<ReceiverEndTabProps> = ({
                     }`}
                     style={{ fontSize: '11px' }}
                   >
-                    {activeCall?.smsStatus ? `SMS: ${activeCall.smsStatus}` : 'SMS: Standing By'}
+                    {activeCall?.isDisconnecting
+                      ? 'SMS: Processing...'
+                      : activeCall?.smsStatus
+                      ? `SMS: ${activeCall.smsStatus}`
+                      : 'SMS: Standing By'}
                   </span>
                 </div>
               </div>

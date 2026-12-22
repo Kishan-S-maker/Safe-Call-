@@ -249,16 +249,28 @@ export const api = {
     parentRecipient: string;
     messageId?: string;
   }> {
-    const res = await fetch(`${BASE_URL}/calls/disconnect`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-    if (!res.ok || !data.success) {
-      throw new Error(data.error || 'Failed to disconnect call');
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10000);
+    try {
+      const res = await fetch(`${BASE_URL}/calls/disconnect`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to disconnect call');
+      }
+      return data;
+    } catch (err: any) {
+      if (err?.name === 'AbortError') {
+        throw new Error('Call ended locally, but server confirmation timed out.');
+      }
+      throw err;
+    } finally {
+      clearTimeout(timeoutId);
     }
-    return data;
   },
 
   // Simulate Call

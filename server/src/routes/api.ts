@@ -361,13 +361,16 @@ apiRouter.post('/calls/disconnect', async (req: Request, res: Response) => {
       (callerClassification || '').toUpperCase().includes('PROBABLE')
     );
 
+    // Load subscribers, mappings, and email template in a single workbook read
+    const { subscribers: allSubs, mappings, template } = await excelService.getDisconnectContext();
+
     // Look up receiver subscriber (prioritize unique receiverId)
     let receiverSub: Subscriber | undefined;
     if (receiverId) {
-      receiverSub = await excelService.getSubscriberById(receiverId);
+      receiverSub = allSubs.find((s) => s.subscriber_id.toLowerCase() === String(receiverId).toLowerCase());
     }
     if (!receiverSub) {
-      receiverSub = await excelService.getSubscriberByPhone(receiverNumber);
+      receiverSub = allSubs.find((s) => matchPhoneNumbers(s.phone_number, receiverNumber));
     }
     const isReceiverChild = receiverSub ? receiverSub.subscriber_type === 'CHILD' : receiverType === 'CHILD';
     const isSubscriptionActive = receiverSub ? receiverSub.is_active && receiverSub.subscription_status !== 'Inactive' : false;
@@ -384,8 +387,6 @@ apiRouter.post('/calls/disconnect', async (req: Request, res: Response) => {
     // If receiver is registered as CHILD with Active subscription AND caller is SPAM
     if (isReceiverChild && isSubscriptionActive && isSpam) {
       // Find linked parents
-      const allSubs = await excelService.getSubscribers();
-      const mappings = await excelService.getParentChildMappings();
       const childMappings = mappings.filter(
         (m) => m.child_id.toLowerCase() === receiverSub!.subscriber_id.toLowerCase() && m.can_receive_alerts
       );
@@ -407,7 +408,6 @@ apiRouter.post('/calls/disconnect', async (req: Request, res: Response) => {
         .join(', ') || 'No Guardian Mapped';
 
       if (parentEmails.length > 0) {
-        const template = await excelService.getEmailTemplate();
         const parentNames = parentSubs.map((p) => p.name).join(' & ');
 
         const emailResult = await emailService.sendAlertEmail(parentEmails, template, {
@@ -492,7 +492,8 @@ apiRouter.post('/calls/disconnect', async (req: Request, res: Response) => {
       duration: finalDuration,
     };
 
-    await excelService.addCallLog(callLog);
+    // Write locally immediately and sync to cloud storage in background so the call ends fast
+    await excelService.addCallLog(callLog, true);
 
     return res.json({
       success: true,

@@ -7,6 +7,10 @@ export class CloudStorageService {
   private client: SupabaseClient | null = null;
   private bucketName: string;
   private isEnabled: boolean = false;
+  private bucketEnsured: boolean = false;
+  private uploadQueue: Promise<void> = Promise.resolve();
+  private pendingUploadPath: string | null = null;
+  private isUploadScheduled: boolean = false;
 
   constructor() {
     this.bucketName = config.cloudStorage.supabaseBucket || 'safefamily';
@@ -55,7 +59,7 @@ export class CloudStorageService {
    * Ensure bucket exists (attempt creation if service role permissions allow)
    */
   private async ensureBucket(): Promise<void> {
-    if (!this.client) return;
+    if (!this.client || this.bucketEnsured) return;
     try {
       const { data: buckets } = await this.client.storage.listBuckets();
       const exists = buckets?.some((b) => b.name === this.bucketName);
@@ -66,9 +70,35 @@ export class CloudStorageService {
         });
         console.log(`[CloudStorage] Created storage bucket '${this.bucketName}'`);
       }
+      this.bucketEnsured = true;
     } catch {
       // Ignore if insufficient permissions to list/create buckets; user can create bucket in dashboard
+      this.bucketEnsured = true;
     }
+  }
+
+  /**
+   * Queue a non-blocking, serialized background upload so API responses stay fast
+   * while keeping remote storage consistent with the latest local workbook.
+   */
+  public scheduleUpload(sourceFilePath: string): void {
+    if (!this.isConfigured() || !this.client) return;
+    this.pendingUploadPath = sourceFilePath;
+    if (this.isUploadScheduled) return;
+
+    this.isUploadScheduled = true;
+    this.uploadQueue = this.uploadQueue.then(async () => {
+      while (this.pendingUploadPath) {
+        const nextPath = this.pendingUploadPath;
+        this.pendingUploadPath = null;
+        try {
+          await this.uploadWorkbook(nextPath);
+        } catch (err: any) {
+          console.warn(`[CloudStorage] Background sync error for '${path.basename(nextPath)}':`, err?.message || err);
+        }
+      }
+      this.isUploadScheduled = false;
+    });
   }
 
   /**

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Header } from './components/Header.js';
 import { Navigation, NavTabId } from './components/Navigation.js';
 import { OverviewTab } from './components/OverviewTab.js';
@@ -32,7 +32,13 @@ export const App: React.FC = () => {
 
   // Shared Active Call Session state across Spam Caller and Receiver End tabs
   const [activeCall, setActiveCall] = useState<any | null>(null);
+  const activeCallRef = useRef<any | null>(null);
+  const disconnectingEventIdsRef = useRef<Set<string>>(new Set());
   const [callTimer, setCallTimer] = useState<number>(0);
+
+  useEffect(() => {
+    activeCallRef.current = activeCall;
+  }, [activeCall]);
 
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
@@ -127,6 +133,7 @@ export const App: React.FC = () => {
       reputationStatus,
     });
     if (res.success && res.session) {
+      activeCallRef.current = res.session;
       setActiveCall(res.session);
       setActiveTab('receiver-end');
       showToast(
@@ -153,37 +160,62 @@ export const App: React.FC = () => {
     await handleDisconnectSession('Disconnected');
   };
 
-  // Helper: Terminate Call & Trigger Parent Disconnect Alert Workflow
+  // Helper: Terminate Call Immediately & Trigger Parent Disconnect Alert Workflow in Background
   const handleDisconnectSession = async (status: 'Disconnected' | 'Rejected') => {
-    if (!activeCall) return;
+    const session = activeCallRef.current || activeCall;
+    if (!session) return;
+    if (session.callStatus === 'Disconnected' || session.callStatus === 'Rejected') return;
+
+    const eventKey = session.eventId || `${session.callerNumber}-${session.receiverNumber}`;
+    if (disconnectingEventIdsRef.current.has(eventKey)) return;
+    disconnectingEventIdsRef.current.add(eventKey);
+
+    const finalDuration = callTimer;
+
+    // Cut/decline call immediately in the UI (zero wait)
+    const optimisticSession = {
+      ...session,
+      callStatus: status,
+      duration: finalDuration,
+      isDisconnecting: true,
+    };
+    activeCallRef.current = optimisticSession;
+    setActiveCall(optimisticSession);
 
     try {
       const res = await api.disconnectCall({
-        eventId: activeCall.eventId,
-        callerNumber: activeCall.callerNumber,
-        callerName: activeCall.callerName,
-        callerClassification: activeCall.callerClassification,
-        receiverId: activeCall.receiverId,
-        receiverNumber: activeCall.receiverNumber,
-        receiverName: activeCall.receiverName,
-        receiverType: activeCall.receiverType,
-        duration: callTimer,
+        eventId: session.eventId,
+        callerNumber: session.callerNumber,
+        callerName: session.callerName,
+        callerClassification: session.callerClassification,
+        receiverId: session.receiverId,
+        receiverNumber: session.receiverNumber,
+        receiverName: session.receiverName,
+        receiverType: session.receiverType,
+        duration: finalDuration,
         callStatus: status,
       });
 
-      // Update active session with final delivery state
-      setActiveCall((prev: any) => ({
-        ...prev,
-        callStatus: status,
-        duration: callTimer,
-        emailStatus: res.emailStatus,
-        smsStatus: res.smsStatus,
-        parentNotified: res.parentNotified,
-        decision: res.decision,
-        details: res.details,
-        parentRecipient: res.parentRecipient,
-        messageId: res.messageId,
-      }));
+      // Only patch session if user hasn't already started a new call
+      if (activeCallRef.current?.eventId === session.eventId) {
+        setActiveCall((prev: any) =>
+          prev && prev.eventId === session.eventId
+            ? {
+                ...prev,
+                callStatus: status,
+                duration: finalDuration,
+                isDisconnecting: false,
+                emailStatus: res.emailStatus,
+                smsStatus: res.smsStatus,
+                parentNotified: res.parentNotified,
+                decision: res.decision,
+                details: res.details,
+                parentRecipient: res.parentRecipient,
+                messageId: res.messageId,
+              }
+            : prev
+        );
+      }
 
       // Immediately refresh call logs and stats from Excel
       const [logsData, statsData] = await Promise.all([api.getCallLogs(), api.getStats()]);
@@ -202,7 +234,16 @@ export const App: React.FC = () => {
       }
     } catch (err: any) {
       console.error('[App] Disconnect call error:', err);
+      if (activeCallRef.current?.eventId === session.eventId) {
+        setActiveCall((prev: any) =>
+          prev && prev.eventId === session.eventId
+            ? { ...prev, isDisconnecting: false }
+            : prev
+        );
+      }
       showToast('error', err.message || 'Error disconnecting call');
+    } finally {
+      disconnectingEventIdsRef.current.delete(eventKey);
     }
   };
 
