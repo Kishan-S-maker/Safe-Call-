@@ -1,0 +1,37 @@
+services:
+  - type: web
+    name: mobileum-safefamily-backend
+    runtime: node
+    plan: free
+    rootDir: server
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: 10000
+      - key: EXCEL_PATH
+        value: ./child_spam_alert_demo_data.xlsx
+      - key: SMTP_HOST
+        value: smtp.gmail.com
+      - key: SMTP_PORT
+        value: 587
+      - key: SMTP_SECURE
+        value: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: SENDGRID_API_KEY
+        sync: false
+      - key: SENDGRID_FROM
+        value: '"SafeFamily Alert" <rishitha.thoka@mobileum.com>'
+      - key: EMAIL_FROM
+        value: '"SafeFamily Telecom Security" <rishitha.thoka@mobileum.com>'
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_KEY
+        sync: false
+      - key: SUPABASE_BUCKET
+        value: safefamily
+
